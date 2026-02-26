@@ -84,6 +84,18 @@ bool WebsocketProtocol::OpenAudioChannel() {
     std::string url = settings.GetString("url");
     std::string token = settings.GetString("token");
     int version = settings.GetInt("version");
+
+    static constexpr const char* kLegacyHost = "192.168.3.120";
+    static constexpr const char* kNewHost = "183.173.212.162";
+    if (!url.empty() && url.find(kLegacyHost) != std::string::npos) {
+        std::string migrated = url;
+        migrated.replace(migrated.find(kLegacyHost), strlen(kLegacyHost), kNewHost);
+        Settings rw_settings("websocket", true);
+        rw_settings.SetString("url", migrated);
+        url = std::move(migrated);
+        ESP_LOGW(TAG, "Migrated legacy websocket host to %s", kNewHost);
+    }
+
     if (version != 0) {
         version_ = version;
     }

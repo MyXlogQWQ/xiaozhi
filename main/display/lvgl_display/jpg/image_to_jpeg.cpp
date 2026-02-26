@@ -27,6 +27,16 @@ static void* malloc_psram(size_t size) {
 #endif
 }
 
+static void log_psram_heap(const char* stage) {
+#if (CONFIG_SPIRAM_SUPPORT && (CONFIG_SPIRAM_USE_CAPS_ALLOC || CONFIG_SPIRAM_USE_MALLOC))
+    size_t free_psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    size_t largest_psram = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    ESP_LOGW(TAG, "%s: free_psram=%u, largest_psram=%u", stage, (unsigned)free_psram, (unsigned)largest_psram);
+#else
+    (void)stage;
+#endif
+}
+
 static __always_inline uint8_t expand_5_to_8(uint8_t v) {
     return (uint8_t)((v << 3) | (v >> 2));
 }
@@ -303,24 +313,50 @@ static bool encode_with_hw_jpeg(const uint8_t* src, size_t src_len, uint16_t wid
     enc_cfg.image_quality = quality;
     enc_cfg.sub_sample = (enc_src_type == JPEG_ENCODE_IN_FORMAT_GRAY) ? JPEG_DOWN_SAMPLING_GRAY : JPEG_DOWN_SAMPLING_YUV422;
 
-    size_t out_cap = (size_t)width * (size_t)height * 3 / 2 + 64 * 1024;
-    if (out_cap < 128 * 1024)
-        out_cap = 128 * 1024;
     jpeg_encode_memory_alloc_cfg_t jpeg_enc_output_mem_cfg = { .buffer_direction = JPEG_ENC_ALLOC_OUTPUT_BUFFER };
+    size_t out_caps[] = {
+        96 * 1024,
+        128 * 1024,
+        160 * 1024,
+        192 * 1024,
+        256 * 1024,
+        320 * 1024,
+        384 * 1024,
+        512 * 1024,
+        768 * 1024,
+    };
+    uint8_t* outbuf = NULL;
     size_t out_cap_aligned = 0;
-    uint8_t* outbuf = (uint8_t*)jpeg_alloc_encoder_mem(out_cap, &jpeg_enc_output_mem_cfg, &out_cap_aligned);
-    if (!outbuf) {
-        free(enc_in);
-        ESP_LOGE(TAG, "alloc out buffer failed");
-        return false;
-    }
-
     uint32_t out_len = 0;
-    esp_err_t er = jpeg_encoder_process(s_hw_jpeg_handle, &enc_cfg, enc_in, (uint32_t)enc_in_size, outbuf, (uint32_t)out_cap_aligned, &out_len);
+    esp_err_t er = ESP_FAIL;
+    for (size_t i = 0; i < sizeof(out_caps) / sizeof(out_caps[0]); ++i) {
+        size_t out_cap = out_caps[i];
+        if (i > 0 && out_cap <= out_caps[i - 1]) {
+            continue;
+        }
+        outbuf = (uint8_t*)jpeg_alloc_encoder_mem(out_cap, &jpeg_enc_output_mem_cfg, &out_cap_aligned);
+        if (!outbuf) {
+            ESP_LOGW(TAG, "alloc out buffer failed, try_cap=%u", (unsigned)out_cap);
+            log_psram_heap("hw_jpeg_alloc_fail");
+            continue;
+        }
+        er = jpeg_encoder_process(s_hw_jpeg_handle, &enc_cfg, enc_in, (uint32_t)enc_in_size, outbuf,
+                                  (uint32_t)out_cap_aligned, &out_len);
+        if (er == ESP_OK) {
+            break;
+        }
+        ESP_LOGW(TAG, "jpeg_encoder_process failed with cap=%u, err=%d", (unsigned)out_cap, (int)er);
+        free(outbuf);
+        outbuf = NULL;
+        out_cap_aligned = 0;
+        out_len = 0;
+    }
     free(enc_in);
 
-    if (er != ESP_OK) {
-        free(outbuf);
+    if (!outbuf || er != ESP_OK) {
+        if (outbuf) {
+            free(outbuf);
+        }
         ESP_LOGE(TAG, "jpeg_encoder_process failed: %d", (int)er);
         return false;
     }
@@ -380,25 +416,47 @@ static bool encode_with_esp_new_jpeg(const uint8_t* src, size_t src_len, uint16_
         return false;
     }
 
-    // 估算输出缓冲区：宽高的 1.5 倍 + 64KB
-    size_t out_cap = (size_t)width * (size_t)height * 3 / 2 + 64 * 1024;
-    if (out_cap < 128 * 1024)
-        out_cap = 128 * 1024;
-    uint8_t* outbuf = (uint8_t*)malloc_psram(out_cap);
-    if (!outbuf) {
-        jpeg_enc_close(h);
-        jpeg_free_align(enc_in);
-        ESP_LOGE(TAG, "alloc out buffer failed");
-        return false;
-    }
-
+    size_t out_caps[] = {
+        96 * 1024,
+        128 * 1024,
+        160 * 1024,
+        192 * 1024,
+        256 * 1024,
+        320 * 1024,
+        384 * 1024,
+        512 * 1024,
+        768 * 1024,
+    };
+    uint8_t* outbuf = NULL;
     int out_len = 0;
-    ret = jpeg_enc_process(h, enc_in, enc_in_size, outbuf, (int)out_cap, &out_len);
+    ret = JPEG_ERR_FAIL;
+    for (size_t i = 0; i < sizeof(out_caps) / sizeof(out_caps[0]); ++i) {
+        size_t out_cap = out_caps[i];
+        if (i > 0 && out_cap <= out_caps[i - 1]) {
+            continue;
+        }
+        outbuf = (uint8_t*)malloc_psram(out_cap);
+        if (!outbuf) {
+            ESP_LOGW(TAG, "alloc out buffer failed, try_cap=%u", (unsigned)out_cap);
+            log_psram_heap("sw_jpeg_alloc_fail");
+            continue;
+        }
+        ret = jpeg_enc_process(h, enc_in, enc_in_size, outbuf, (int)out_cap, &out_len);
+        if (ret == JPEG_ERR_OK) {
+            break;
+        }
+        ESP_LOGW(TAG, "jpeg_enc_process failed with cap=%u, err=%d", (unsigned)out_cap, (int)ret);
+        free(outbuf);
+        outbuf = NULL;
+        out_len = 0;
+    }
     jpeg_enc_close(h);
     jpeg_free_align(enc_in);
 
-    if (ret != JPEG_ERR_OK) {
-        free(outbuf);
+    if (!outbuf || ret != JPEG_ERR_OK) {
+        if (outbuf) {
+            free(outbuf);
+        }
         ESP_LOGE(TAG, "jpeg_enc_process failed: %d", (int)ret);
         return false;
     }

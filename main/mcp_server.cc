@@ -99,6 +99,17 @@ void McpServer::AddCommonTools() {
 
     auto camera = board.GetCamera();
     if (camera) {
+        auto camera_take_photo_cb = [camera](const PropertyList& properties) -> ReturnValue {
+            // Lower the priority to do the camera capture
+            TaskPriorityReset priority_reset(1);
+
+            if (!camera->Capture()) {
+                throw std::runtime_error("Failed to capture photo");
+            }
+            auto question = properties["question"].value<std::string>();
+            return camera->Explain(question);
+        };
+
         AddTool("self.camera.take_photo",
             "Take a photo and explain it. Use this tool after the user asks you to see something.\n"
             "Args:\n"
@@ -108,16 +119,15 @@ void McpServer::AddCommonTools() {
             PropertyList({
                 Property("question", kPropertyTypeString)
             }),
-            [camera](const PropertyList& properties) -> ReturnValue {
-                // Lower the priority to do the camera capture
-                TaskPriorityReset priority_reset(1);
+            camera_take_photo_cb);
 
-                if (!camera->Capture()) {
-                    throw std::runtime_error("Failed to capture photo");
-                }
-                auto question = properties["question"].value<std::string>();
-                return camera->Explain(question);
-            });
+        // Compatibility alias for backends that use function-name style tool ids.
+        AddTool("self_camera_take_photo",
+            "Alias of self.camera.take_photo for compatibility.",
+            PropertyList({
+                Property("question", kPropertyTypeString)
+            }),
+            camera_take_photo_cb);
     }
 #endif
 

@@ -561,7 +561,14 @@ void Application::InitializeProtocol() {
         } else if (strcmp(type->valuestring, "mcp") == 0) {
             auto payload = cJSON_GetObjectItem(root, "payload");
             if (cJSON_IsObject(payload)) {
+                char* payload_str = cJSON_PrintUnformatted(payload);
+                if (payload_str) {
+                    ESP_LOGI(TAG, "Incoming MCP payload: %s", payload_str);
+                    cJSON_free(payload_str);
+                }
                 McpServer::GetInstance().ParseMessage(payload);
+            } else {
+                ESP_LOGW(TAG, "Incoming MCP payload is not object");
             }
         } else if (strcmp(type->valuestring, "system") == 0) {
             auto command = cJSON_GetObjectItem(root, "command");
