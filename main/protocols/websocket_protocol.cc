@@ -86,7 +86,7 @@ bool WebsocketProtocol::OpenAudioChannel() {
     int version = settings.GetInt("version");
 
     static constexpr const char* kLegacyHost = "192.168.3.120";
-    static constexpr const char* kNewHost = "183.173.212.162";
+    static constexpr const char* kNewHost = "192.168.8.191";
     if (!url.empty() && url.find(kLegacyHost) != std::string::npos) {
         std::string migrated = url;
         migrated.replace(migrated.find(kLegacyHost), strlen(kLegacyHost), kNewHost);
