@@ -18,7 +18,7 @@ The current v2 version is incompatible with the v1 partition table, so it is not
 
 All hardware running v1 can be upgraded to v2 by manually flashing the firmware.
 
-The stable version of v1 is 1.9.2. You can switch to v1 by running `git checkout v1`. The v1 branch will be maintained until February 2026.
+The stable version of v1 is 1.9.2. You can switch to v1 by running `git checkout v1`. The v1 branch was planned to be maintained through February 2026.
 
 ### Features Implemented
 
